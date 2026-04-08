@@ -1,18 +1,23 @@
-// ETA.jsx — Circular countdown ring showing estimated wait time
+// ETA.jsx — GPS-aware ETA showing next stop, speed, and heading
 import { useState, useEffect } from "react";
 
-export default function ETA({ occupied }) {
+const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
+function headingToCompass(deg) {
+  const idx = Math.round(((deg % 360) + 360) % 360 / 45) % 8;
+  return COMPASS[idx];
+}
+
+export default function ETA({ occupied, gpsPosition = null }) {
   const [secondsLeft, setSecondsLeft] = useState(0);
 
   useEffect(() => {
-    // Estimate wait based on current occupancy
-    if (occupied >= 4) setSecondsLeft(600); // 10 min if full
-    else if (occupied >= 3) setSecondsLeft(300); // 5 min
-    else if (occupied >= 2) setSecondsLeft(120); // 2 min
+    if (occupied >= 4) setSecondsLeft(600);
+    else if (occupied >= 3) setSecondsLeft(300);
+    else if (occupied >= 2) setSecondsLeft(120);
     else setSecondsLeft(0);
   }, [occupied]);
 
-  // Countdown timer
   useEffect(() => {
     if (secondsLeft <= 0) return;
     const t = setInterval(() => {
@@ -24,12 +29,11 @@ export default function ETA({ occupied }) {
   const minutes = Math.floor(secondsLeft / 60);
   const seconds = secondsLeft % 60;
   const maxTime = 600;
-  const progress = secondsLeft > 0 ? (1 - secondsLeft / maxTime) : 1;
+  const occupancyProgress = secondsLeft > 0 ? (1 - secondsLeft / maxTime) : 1;
 
-  // SVG ring values
   const radius = 50;
   const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - progress);
+  const dashOffset = circumference * (1 - occupancyProgress);
 
   const getMessage = () => {
     if (occupied >= 4) return "All seats full";
@@ -39,10 +43,10 @@ export default function ETA({ occupied }) {
   };
 
   const getColor = () => {
-    if (occupied >= 4) return { ring: "#f87171", text: "text-red-400", glow: "shadow-red-500/20" };
-    if (occupied >= 3) return { ring: "#fbbf24", text: "text-amber-400", glow: "shadow-amber-500/20" };
-    if (occupied >= 2) return { ring: "#60a5fa", text: "text-blue-400", glow: "shadow-blue-500/20" };
-    return { ring: "#34d399", text: "text-emerald-400", glow: "shadow-emerald-500/20" };
+    if (occupied >= 4) return { ring: "#f87171", text: "text-red-400" };
+    if (occupied >= 3) return { ring: "#fbbf24", text: "text-amber-400" };
+    if (occupied >= 2) return { ring: "#60a5fa", text: "text-blue-400" };
+    return { ring: "#34d399", text: "text-emerald-400" };
   };
 
   const color = getColor();
@@ -50,24 +54,35 @@ export default function ETA({ occupied }) {
   return (
     <div className="glass-card p-5">
       <h3 className="text-sm font-bold text-white flex items-center gap-2 mb-4">
-        <span className={`w-8 h-8 rounded-lg bg-gradient-to-br from-pink-500 to-rose-600 flex items-center justify-center text-sm shadow-lg shadow-pink-500/20`}>
+        <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-pink-500 to-rose-600 flex items-center justify-center text-sm shadow-lg shadow-pink-500/20">
           ⏱️
         </span>
-        Wait Estimate
+        {gpsPosition ? "GPS Status" : "Wait Estimate"}
       </h3>
+
+      {/* GPS Speed/Heading stats — shown when GPS is live */}
+      {gpsPosition && (
+        <div className="mb-4 grid grid-cols-3 gap-2">
+          <div className="text-center px-2 py-2 rounded-xl bg-surface-900/60 border border-brand-500/10">
+            <p className="text-base font-bold text-brand-400">{gpsPosition.speed}</p>
+            <p className="text-[9px] text-slate-500">km/h</p>
+          </div>
+          <div className="text-center px-2 py-2 rounded-xl bg-surface-900/60 border border-emerald-500/10">
+            <p className="text-base font-bold text-emerald-400">{headingToCompass(gpsPosition.heading)}</p>
+            <p className="text-[9px] text-slate-500">Heading</p>
+          </div>
+          <div className="text-center px-2 py-2 rounded-xl bg-surface-900/60 border border-amber-500/10">
+            <p className="text-[10px] font-bold text-amber-400 leading-tight">{gpsPosition.prevStop?.name?.split(" ")[0] ?? "—"}</p>
+            <p className="text-[9px] text-slate-500">At Stop</p>
+          </div>
+        </div>
+      )}
 
       <div className="flex items-center gap-5">
         {/* Ring */}
         <div className="relative flex-shrink-0">
           <svg width="110" height="110" className="transform -rotate-90">
-            {/* Background ring */}
-            <circle
-              cx="55" cy="55" r={radius}
-              stroke="rgba(99,102,241,0.1)"
-              strokeWidth="8"
-              fill="none"
-            />
-            {/* Progress ring */}
+            <circle cx="55" cy="55" r={radius} stroke="rgba(99,102,241,0.1)" strokeWidth="8" fill="none" />
             <circle
               cx="55" cy="55" r={radius}
               stroke={color.ring}
@@ -77,13 +92,10 @@ export default function ETA({ occupied }) {
               strokeDasharray={circumference}
               strokeDashoffset={dashOffset}
               className="transition-all duration-1000 ease-out"
-              style={{
-                filter: `drop-shadow(0 0 6px ${color.ring}50)`,
-              }}
+              style={{ filter: `drop-shadow(0 0 6px ${color.ring}50)` }}
             />
           </svg>
 
-          {/* Center text */}
           <div className="absolute inset-0 flex flex-col items-center justify-center">
             {secondsLeft > 0 ? (
               <>
@@ -115,7 +127,16 @@ export default function ETA({ occupied }) {
             }
           </p>
 
-          {/* Occupancy indicator */}
+          {/* Next stop ETA from GPS */}
+          {gpsPosition?.nextStop && (
+            <div className="mt-2 px-2 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/15">
+              <p className="text-[10px] text-amber-400 font-semibold">
+                🧭 Next: {gpsPosition.nextStop.name}
+              </p>
+            </div>
+          )}
+
+          {/* Occupancy bar */}
           <div className="flex items-center gap-1 mt-3">
             {[0, 1, 2, 3].map(i => (
               <div

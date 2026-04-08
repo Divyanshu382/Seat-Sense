@@ -1,5 +1,5 @@
-// Dashboard.jsx — Real-time dashboard (Firebase only, no demo data)
-import { useEffect, useState, useRef } from "react";
+// Dashboard.jsx — Real-time dashboard with GPS simulation + Fare Engine
+import { useEffect, useState, useRef, useCallback } from "react";
 import { useParams } from "react-router-dom";
 import { ref, onValue, off } from "firebase/database";
 import { db } from "../firebase.js";
@@ -13,7 +13,11 @@ import OccupancyChart from "../components/OccupancyChart.jsx";
 import ETA from "../components/ETA.jsx";
 import SensorHealthCard from "../components/SensorHealthCard.jsx";
 import RouteTimeline from "../components/RouteTimeline.jsx";
+import FareSummaryPanel from "../components/FareSummaryPanel.jsx";
 import { useToast } from "../components/NotificationToast.jsx";
+
+import { useGPSSimulator, getNearestStopIndex, VIT_ROUTE } from "../utils/gpsSimulator.js";
+import { useFareEngine } from "../utils/fareEngine.js";
 
 export default function Dashboard() {
   const { busId } = useParams();
@@ -28,7 +32,26 @@ export default function Dashboard() {
   const [seatUsage, setSeatUsage] = useState([0, 0, 0, 0]);
   const prevOccupied = useRef(null);
 
-  // Firebase real-time listener
+  // ── GPS Simulator ──────────────────────────────────
+  const gpsPosition = useGPSSimulator(true);
+  const currentStopIdx = getNearestStopIndex(gpsPosition.progress);
+  const nextStopIdx = Math.min(currentStopIdx + 1, VIT_ROUTE.length - 2);
+  const nextStop = VIT_ROUTE[nextStopIdx];
+  // Rough ETA: progress to next stop proportional to loop duration
+  const etaMins = Math.max(1, Math.round((nextStopIdx - currentStopIdx) * 1.5));
+
+  // ── Inactivity callback ────────────────────────────
+  const handleInactivityFare = useCallback((seatIdx, settledFare) => {
+    addToast?.(
+      `Seat ${seatIdx + 1} vacant 1 min — Fare settled: ₹${settledFare.toFixed(2)}`,
+      "success"
+    );
+  }, [addToast]);
+
+  // ── Fare Engine ────────────────────────────────────
+  const fareData = useFareEngine(sensorData, 4, handleInactivityFare);
+
+  // ── Firebase real-time listener ────────────────────
   useEffect(() => {
     const busRef = ref(db, `buses/${busId}`);
 
@@ -48,10 +71,7 @@ export default function Dashboard() {
       setLoading(false);
     });
 
-    return () => {
-      off(busRef);
-      unsub?.();
-    };
+    return () => { off(busRef); unsub?.(); };
   }, [busId]);
 
   const TOTAL = 4;
@@ -80,7 +100,7 @@ export default function Dashboard() {
     prevOccupied.current = occupied;
   }, [occupied]);
 
-  // History tracking (from live Firebase data)
+  // History tracking
   useEffect(() => {
     if (!sensorData) return;
     const now = Date.now();
@@ -91,7 +111,7 @@ export default function Dashboard() {
   const peakCount = history.filter(h => h.value >= 3).length;
   const isPeak = history.length > 5 && peakCount > history.length * 0.4;
 
-  // Seat usage accumulation (from live data)
+  // Seat usage accumulation
   useEffect(() => {
     if (!sensorData) return;
     setSeatUsage(prev => {
@@ -103,6 +123,14 @@ export default function Dashboard() {
       return u;
     });
   }, [sensorData]);
+
+  // Occupied array for FareSummaryPanel
+  const occupiedArr = sensorData
+    ? [0, 1, 2, 3].map(i => {
+      if (i < 2) return !!sensorData.ir[i];
+      return !!(sensorData.ir[i] || sensorData.pressure[i - 2]);
+    })
+    : [false, false, false, false];
 
   if (loading) {
     return (
@@ -150,6 +178,11 @@ export default function Dashboard() {
                 <span className={`w-1.5 h-1.5 rounded-full ${online ? "bg-emerald-400 animate-pulse" : "bg-red-400"}`} />
                 {online ? "Live — Firebase Connected" : "Offline"}
               </div>
+              {/* GPS badge */}
+              <div className="badge badge-blue">
+                <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse" />
+                GPS Live · {gpsPosition.speed} km/h
+              </div>
               {isPeak && (
                 <div className="badge badge-red">
                   <span>🔥</span> Peak Hours
@@ -168,12 +201,52 @@ export default function Dashboard() {
             </div>
           </div>
 
+          {/* GPS Current Location bar */}
+          <div className="glass-card px-4 py-3 flex items-center gap-4 flex-wrap">
+            <div className="flex items-center gap-2">
+              <span className="text-lg">📍</span>
+              <div>
+                <p className="text-[10px] text-slate-500 font-medium uppercase tracking-wide">Current Location</p>
+                <p className="text-sm font-bold text-white">{gpsPosition.prevStop?.name ?? "VIT Campus"}</p>
+              </div>
+            </div>
+            <div className="h-8 w-px bg-slate-700/50" />
+            <div className="flex items-center gap-2">
+              <span className="text-lg">🧭</span>
+              <div>
+                <p className="text-[10px] text-slate-500 font-medium uppercase tracking-wide">Next Stop</p>
+                <p className="text-sm font-bold text-amber-400">{nextStop?.name ?? "—"}</p>
+              </div>
+            </div>
+            <div className="h-8 w-px bg-slate-700/50" />
+            <div className="flex items-center gap-2">
+              <span className="text-lg">⚡</span>
+              <div>
+                <p className="text-[10px] text-slate-500 font-medium uppercase tracking-wide">Speed</p>
+                <p className="text-sm font-bold text-brand-400">{gpsPosition.speed} km/h</p>
+              </div>
+            </div>
+            {/* Route progress bar */}
+            <div className="flex-1 min-w-[120px]">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[9px] text-slate-500">Route Progress</span>
+                <span className="text-[9px] text-brand-400 font-bold">{Math.round(gpsPosition.progress * 100)}%</span>
+              </div>
+              <div className="h-1.5 bg-surface-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-brand-500 to-violet-500 transition-all duration-300"
+                  style={{ width: `${gpsPosition.progress * 100}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
           {/* Stat Cards */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <StatCard label="Total Seats" value={TOTAL} icon="🪑" color="brand" />
             <StatCard label="Available" value={available} icon="✅" color="emerald" trend={available > 2 ? 12 : -8} />
             <StatCard label="Occupied" value={occupied} icon="🚫" color="red" trend={occupied > 2 ? 15 : -5} />
-            <StatCard label="Peak Events" value={peakCount} icon="🔥" color="amber" />
+            <StatCard label="Revenue" value={`₹${(fareData.totalRevenue + fareData.activeFareRs.reduce((a, b) => a + b, 0)).toFixed(2)}`} icon="💰" color="amber" />
           </div>
 
           {/* Main grid */}
@@ -188,19 +261,37 @@ export default function Dashboard() {
                 ir={sensorData.ir}
                 pressure={sensorData.pressure}
                 usage={seatUsage}
+                activeFareRs={fareData.activeFareRs}
+                settledFares={fareData.settledFares}
+                emptyMsLeft={fareData.emptyMsLeft}
               />
             </div>
           </div>
 
-          {/* Bottom grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {/* Fare Summary + Charts */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <FareSummaryPanel
+              settledFares={fareData.settledFares}
+              activeFareRs={fareData.activeFareRs}
+              displayFare={fareData.displayFare}
+              totalRevenue={fareData.totalRevenue}
+              emptyMsLeft={fareData.emptyMsLeft}
+              occupied={occupiedArr}
+              ratePerMin={fareData.RATE_PER_MINUTE}
+            />
             <OccupancyChart occupied={occupied} />
-            <ETA occupied={occupied} />
-            <SensorHealthCard ir={sensorData.ir} pressure={sensorData.pressure} />
           </div>
 
-          {/* Route Timeline */}
-          <RouteTimeline />
+          {/* Bottom grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <ETA occupied={occupied} gpsPosition={gpsPosition} />
+            <SensorHealthCard ir={sensorData.ir} pressure={sensorData.pressure} />
+            <RouteTimeline
+              currentStopIdx={currentStopIdx}
+              nextStop={nextStop}
+              etaMins={etaMins}
+            />
+          </div>
 
           {/* Session Summary */}
           <div className="glass-card p-4">
@@ -211,7 +302,7 @@ export default function Dashboard() {
                 </div>
                 <div>
                   <p className="text-sm font-bold text-white">Session Summary</p>
-                  <p className="text-[11px] text-slate-500">Live data from Firebase sensors</p>
+                  <p className="text-[11px] text-slate-500">Live data · GPS Simulated Route</p>
                 </div>
               </div>
               <div className="flex items-center gap-6 text-center">
@@ -226,8 +317,10 @@ export default function Dashboard() {
                   <p className="text-[10px] text-slate-500">Peak Events</p>
                 </div>
                 <div>
-                  <p className="text-lg font-bold text-emerald-400">{history.length}</p>
-                  <p className="text-[10px] text-slate-500">Data Points</p>
+                  <p className="text-lg font-bold text-emerald-400 font-mono">
+                    ₹{(fareData.totalRevenue + fareData.activeFareRs.reduce((a, b) => a + b, 0)).toFixed(2)}
+                  </p>
+                  <p className="text-[10px] text-slate-500">Total Revenue</p>
                 </div>
               </div>
             </div>

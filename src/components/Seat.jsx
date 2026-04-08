@@ -1,16 +1,34 @@
-// Seat.jsx — Premium 3D-styled seat with animations
+// Seat.jsx — Premium 3D-styled seat with fare badges + inactivity countdown
 import { useState, useEffect } from "react";
 
-export default function Seat({ seatNumber, status, mismatch, ir, pressure, usage = 0 }) {
+export default function Seat({
+  seatNumber,
+  status,
+  mismatch,
+  ir,
+  pressure,
+  usage = 0,
+  activeFare = 0,
+  settledFare = 0,
+  emptyCountdown = null,   // seconds left before inactivity fires
+}) {
   const isOccupied = status === "occupied";
   const [flash, setFlash] = useState(false);
   const [showTooltip, setShowTooltip] = useState(false);
+  const [prevStatus, setPrevStatus] = useState(status);
 
   useEffect(() => {
-    setFlash(true);
-    const t = setTimeout(() => setFlash(false), 500);
-    return () => clearTimeout(t);
-  }, [status]);
+    if (prevStatus !== status) {
+      setFlash(true);
+      const t = setTimeout(() => setFlash(false), 600);
+      setPrevStatus(status);
+      return () => clearTimeout(t);
+    }
+  }, [status, prevStatus]);
+
+  // Determine countdown ring color
+  const countdownPct = emptyCountdown !== null ? (emptyCountdown / 60) * 100 : 0;
+  const countdownColor = countdownPct > 60 ? "#34d399" : countdownPct > 30 ? "#fbbf24" : "#f87171";
 
   return (
     <div
@@ -62,11 +80,29 @@ export default function Seat({ seatNumber, status, mismatch, ir, pressure, usage
         </div>
 
         {/* Seat number */}
-        <span className={`text-[11px] mt-1.5 font-bold ${isOccupied ? "text-red-300/80" : "text-emerald-300/80"}`}>
+        <span className={`text-[11px] mt-1 font-bold ${isOccupied ? "text-red-300/80" : "text-emerald-300/80"}`}>
           S{seatNumber}
         </span>
 
-        {/* Status indicator */}
+        {/* Live fare ticker (when occupied) */}
+        {isOccupied && activeFare > 0 && (
+          <div className="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-center">
+            <span className="text-[9px] font-bold text-emerald-300 bg-emerald-500/20 border border-emerald-500/30 rounded-md px-1.5 py-0.5 font-mono">
+              ₹{activeFare.toFixed(2)} ↑
+            </span>
+          </div>
+        )}
+
+        {/* Settled fare (when just vacated, or settled > 0) */}
+        {!isOccupied && settledFare > 0 && emptyCountdown === null && (
+          <div className="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-center">
+            <span className="text-[9px] font-bold text-slate-400 bg-slate-500/20 border border-slate-500/20 rounded-md px-1.5 py-0.5 font-mono">
+              ₹{settledFare.toFixed(2)}
+            </span>
+          </div>
+        )}
+
+        {/* Status indicator dot */}
         <div className={`absolute bottom-2 w-2 h-2 rounded-full ${
           isOccupied
             ? "bg-red-400 shadow-[0_0_8px_rgba(248,113,113,0.6)]"
@@ -93,9 +129,40 @@ export default function Seat({ seatNumber, status, mismatch, ir, pressure, usage
         </div>
       )}
 
+      {/* Inactivity countdown ring (replaces mismatch badge when counting down) */}
+      {emptyCountdown !== null && !mismatch && (
+        <div className="absolute -top-3 -right-3 z-10">
+          <svg width="28" height="28" className="-rotate-90">
+            <circle cx="14" cy="14" r="11" fill="rgba(15,23,42,0.9)" stroke="rgba(99,102,241,0.2)" strokeWidth="2" />
+            <circle
+              cx="14" cy="14" r="11"
+              fill="none"
+              stroke={countdownColor}
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeDasharray={`${2 * Math.PI * 11}`}
+              strokeDashoffset={`${2 * Math.PI * 11 * (1 - countdownPct / 100)}`}
+              style={{ transition: "stroke-dashoffset 0.5s ease, stroke 0.3s ease" }}
+            />
+            <text
+              x="14" y="14"
+              textAnchor="middle"
+              dominantBaseline="central"
+              fill={countdownColor}
+              fontSize="7"
+              fontWeight="bold"
+              className="rotate-90"
+              style={{ transform: "rotate(90deg)", transformOrigin: "14px 14px" }}
+            >
+              {emptyCountdown}
+            </text>
+          </svg>
+        </div>
+      )}
+
       {/* Tooltip */}
       {showTooltip && (
-        <div className="absolute -top-[85px] left-1/2 -translate-x-1/2 z-30 tooltip-content">
+        <div className="absolute -top-[110px] left-1/2 -translate-x-1/2 z-30 tooltip-content">
           <div className="space-y-1">
             <p className="font-bold text-white text-xs">Seat {seatNumber}</p>
             <div className="flex items-center gap-2">
@@ -106,6 +173,16 @@ export default function Seat({ seatNumber, status, mismatch, ir, pressure, usage
             </div>
             <p className="text-slate-500">IR: {ir ?? "N/A"} {pressure !== null ? `| P: ${pressure}` : ""}</p>
             <p className="text-slate-500">Usage: {usage} events</p>
+            <div className="border-t border-slate-700/50 pt-1 mt-1">
+              {isOccupied ? (
+                <p className="text-emerald-400 font-mono text-xs">Accruing: ₹{activeFare.toFixed(2)}</p>
+              ) : (
+                <p className="text-slate-400 font-mono text-xs">Settled: ₹{settledFare.toFixed(2)}</p>
+              )}
+              {emptyCountdown !== null && (
+                <p className="text-amber-400 text-[10px]">Fare settles in {emptyCountdown}s</p>
+              )}
+            </div>
           </div>
         </div>
       )}

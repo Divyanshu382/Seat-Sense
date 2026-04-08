@@ -1,4 +1,4 @@
-// BusLayout.jsx — Premium bus-shaped layout
+// BusLayout.jsx — Premium bus-shaped layout with fare integration
 import Seat from "./Seat.jsx";
 
 function getSeatStatus(i, ir = [], pressure = []) {
@@ -22,7 +22,14 @@ function getSeatStatus(i, ir = [], pressure = []) {
   };
 }
 
-export default function BusLayout({ ir = [], pressure = [], usage = [] }) {
+export default function BusLayout({
+  ir = [],
+  pressure = [],
+  usage = [],
+  activeFareRs = [0, 0, 0, 0],
+  settledFares  = [0, 0, 0, 0],
+  emptyMsLeft   = [null, null, null, null],
+}) {
   const occupied = [0, 1, 2, 3].filter(i => {
     const s = getSeatStatus(i, ir, pressure);
     return s.status === "occupied";
@@ -82,7 +89,17 @@ export default function BusLayout({ ir = [], pressure = [], usage = [] }) {
             <div className="flex flex-col gap-5">
               {[0, 2].map(i => {
                 const s = getSeatStatus(i, ir, pressure);
-                return <Seat key={i} seatNumber={i + 1} {...s} usage={usage[i]} />;
+                return (
+                  <Seat
+                    key={i}
+                    seatNumber={i + 1}
+                    {...s}
+                    usage={usage[i]}
+                    activeFare={activeFareRs[i]}
+                    settledFare={settledFares[i]}
+                    emptyCountdown={emptyMsLeft[i]}
+                  />
+                );
               })}
             </div>
 
@@ -99,7 +116,17 @@ export default function BusLayout({ ir = [], pressure = [], usage = [] }) {
             <div className="flex flex-col gap-5">
               {[1, 3].map(i => {
                 const s = getSeatStatus(i, ir, pressure);
-                return <Seat key={i} seatNumber={i + 1} {...s} usage={usage[i]} />;
+                return (
+                  <Seat
+                    key={i}
+                    seatNumber={i + 1}
+                    {...s}
+                    usage={usage[i]}
+                    activeFare={activeFareRs[i]}
+                    settledFare={settledFares[i]}
+                    emptyCountdown={emptyMsLeft[i]}
+                  />
+                );
               })}
             </div>
           </div>
